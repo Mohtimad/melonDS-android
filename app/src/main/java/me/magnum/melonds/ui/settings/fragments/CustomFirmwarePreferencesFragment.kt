@@ -16,6 +16,7 @@ import me.magnum.melonds.ui.settings.PreferenceFragmentHelper
 import me.magnum.melonds.ui.settings.PreferenceFragmentTitleProvider
 import me.magnum.melonds.ui.settings.SettingsViewModel
 import me.magnum.melonds.ui.settings.preferences.BiosDirectoryPickerPreference
+import me.magnum.melonds.ui.settings.preferences.StoragePickerPreference
 import me.magnum.melonds.utils.enumValueOfIgnoreCase
 import javax.inject.Inject
 
@@ -32,9 +33,13 @@ class CustomFirmwarePreferencesFragment : BasePreferenceFragment(), PreferenceFr
         val consoleTypePreference = findPreference<ListPreference>("console_type")!!
         val dsBiosDirPreference = findPreference<BiosDirectoryPickerPreference>("bios_dir")!!
         val dsiBiosDirPreference = findPreference<BiosDirectoryPickerPreference>("dsi_bios_dir")!!
+        val dsiSdFolderPreference = findPreference<StoragePickerPreference>("dsi_sd_sync_dir")!!
+        val dldiFolderPreference = findPreference<StoragePickerPreference>("dldi_folder_sync_dir")!!
 
         helper.setupStoragePickerPreference(dsBiosDirPreference)
         helper.setupStoragePickerPreference(dsiBiosDirPreference)
+        helper.setupStoragePickerPreference(dsiSdFolderPreference)
+        helper.setupStoragePickerPreference(dldiFolderPreference)
 
         val biosValidator = object : BiosDirectoryPickerPreference.BiosDirectoryValidator {
             override fun getBiosDirectoryValidationResult(consoleType: ConsoleType, directory: Uri?): ConfigurationDirResult {

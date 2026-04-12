@@ -4,9 +4,11 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.view.Display
+import android.view.WindowManager
 import android.widget.RelativeLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +17,7 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -35,6 +38,7 @@ import me.magnum.melonds.extensions.setLayoutOrientation
 import me.magnum.melonds.impl.ScreenUnitsConverter
 import me.magnum.melonds.impl.layout.DeviceLayoutDisplayMapper
 import me.magnum.melonds.impl.layout.SecondaryDisplaySelector
+import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.ui.backgrounds.BackgroundsActivity
 import me.magnum.melonds.ui.layouteditor.model.LayoutTarget
 import me.magnum.melonds.ui.layouteditor.model.ScreenEditorState
@@ -65,6 +69,8 @@ class LayoutEditorActivity : AppCompatActivity() {
     lateinit var deviceLayoutDisplayMapper: DeviceLayoutDisplayMapper
     @Inject
     lateinit var picasso: Picasso
+    @Inject
+    lateinit var settingsRepository: SettingsRepository
 
     private val viewModel: LayoutEditorViewModel by viewModels()
     private lateinit var layoutEditorManager: LayoutEditorManagerView
@@ -85,6 +91,7 @@ class LayoutEditorActivity : AppCompatActivity() {
 
     private var externalLayoutEditorPresentation: ExternalLayoutEditorPresentation? = null
     private var savedExternalEditorState: ScreenEditorState? = null
+    private val useDisplayCutoutForLayout by lazy { settingsRepository.isGameFullScreenInCutoutEnabled() }
 
     private val mainScreenBackgroundPickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) {
@@ -136,9 +143,14 @@ class LayoutEditorActivity : AppCompatActivity() {
             listener = layoutEditorManagerListener
         }
         container.addView(layoutEditorManager, RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT)
+        configureDisplayCutoutMode()
         setContentView(container)
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val insets = if (useDisplayCutoutForLayout) {
+                Insets.NONE
+            } else {
+                windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            }
             view.setPadding(
                 insets.left,
                 insets.top,
@@ -310,8 +322,28 @@ class LayoutEditorActivity : AppCompatActivity() {
 
     private fun setupFullscreen() {
         window.insetsControllerCompat?.let {
-            it.hide(WindowInsetsCompat.Type.navigationBars())
+            if (useDisplayCutoutForLayout) {
+                it.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                it.hide(WindowInsetsCompat.Type.navigationBars())
+            }
             it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun configureDisplayCutoutMode() {
+        if (!useDisplayCutoutForLayout || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return
+        }
+
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = mode
         }
     }
 

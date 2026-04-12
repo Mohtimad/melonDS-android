@@ -15,6 +15,7 @@ import androidx.core.graphics.drawable.toDrawable
 import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
@@ -24,6 +25,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.DividerItemDecoration
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,8 +36,10 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import me.magnum.melonds.R
 import me.magnum.melonds.databinding.ItemRomConfigurableBinding
+import me.magnum.melonds.databinding.ItemRomGridBinding
 import me.magnum.melonds.databinding.ItemRomSimpleBinding
 import me.magnum.melonds.databinding.RomListFragmentBinding
+import me.magnum.melonds.domain.model.RomListDisplayMode
 import me.magnum.melonds.domain.model.RomIconFiltering
 import me.magnum.melonds.domain.model.RomScanningStatus
 import me.magnum.melonds.domain.model.rom.Rom
@@ -49,6 +53,9 @@ class RomListFragment : Fragment() {
     companion object {
         private const val KEY_ALLOW_ROM_CONFIGURATION = "allow_rom_configuration"
         private const val KEY_ROM_ENABLE_CRITERIA = "rom_enable_criteria"
+        private const val VIEW_TYPE_LIST_CONFIGURABLE = 0
+        private const val VIEW_TYPE_LIST_SIMPLE = 1
+        private const val VIEW_TYPE_GRID = 2
 
         fun newInstance(allowRomConfiguration: Boolean, enableCriteria: RomEnableCriteria): RomListFragment {
             return RomListFragment().also {
@@ -68,6 +75,7 @@ class RomListFragment : Fragment() {
     private lateinit var binding: RomListFragmentBinding
     private val romListViewModel: RomListViewModel by activityViewModels()
     private lateinit var romListAdapter: RomListAdapter
+    private var dividerItemDecoration: DividerItemDecoration? = null
 
     private var romSelectedListener: ((Rom) -> Unit)? = null
 
@@ -110,11 +118,9 @@ class RomListFragment : Fragment() {
         )
 
         binding.listRoms.apply {
-            val listLayoutManager = LinearLayoutManager(context)
-            layoutManager = listLayoutManager
-            addItemDecoration(DividerItemDecoration(context, listLayoutManager.orientation))
             adapter = romListAdapter
         }
+        applyDisplayMode(romListViewModel.displayMode.value)
 
         lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -141,6 +147,14 @@ class RomListFragment : Fragment() {
                 }
             }
         }
+
+        lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                romListViewModel.displayMode.collectLatest {
+                    applyDisplayMode(it)
+                }
+            }
+        }
     }
 
     private fun displayEmptyListViewIfRequired() {
@@ -160,6 +174,37 @@ class RomListFragment : Fragment() {
         romSelectedListener = listener
     }
 
+    private fun applyDisplayMode(displayMode: RomListDisplayMode) {
+        romListAdapter.setDisplayMode(displayMode)
+
+        binding.listRoms.apply {
+            dividerItemDecoration?.let { removeItemDecoration(it) }
+            dividerItemDecoration = null
+
+            layoutManager = if (displayMode == RomListDisplayMode.GRID) {
+                GridLayoutManager(context, getGridSpanCount(width)).also { gridLayoutManager ->
+                    doOnLayout { recyclerView ->
+                        gridLayoutManager.spanCount = getGridSpanCount(recyclerView.width)
+                    }
+                }
+            } else {
+                LinearLayoutManager(context).also { layoutManager ->
+                    dividerItemDecoration = DividerItemDecoration(context, layoutManager.orientation).also { addItemDecoration(it) }
+                }
+            }
+        }
+    }
+
+    private fun getGridSpanCount(recyclerWidth: Int): Int {
+        val density = resources.displayMetrics.density
+        val targetCellWidthPx = (56 * density).toInt()
+        if (recyclerWidth <= 0) {
+            return 6
+        }
+
+        return (recyclerWidth / targetCellWidthPx).coerceAtLeast(1)
+    }
+
     private inner class RomListAdapter(
         private val allowRomConfiguration: Boolean,
         private val context: Context,
@@ -167,8 +212,8 @@ class RomListFragment : Fragment() {
         private val listener: RomClickListener,
         private val romEnabledFilter: RomEnabledFilter,
     ) : RecyclerView.Adapter<RomViewHolder>() {
-
         private val roms: ArrayList<Rom> = ArrayList()
+        private var displayMode = RomListDisplayMode.LIST
 
         fun setRoms(roms: List<Rom>) {
             val result = DiffUtil.calculateDiff(RomsDiffUtilCallback(this.roms, roms))
@@ -183,13 +228,29 @@ class RomListFragment : Fragment() {
             diff.dispatchUpdatesTo(this)
         }
 
+        fun setDisplayMode(displayMode: RomListDisplayMode) {
+            if (this.displayMode == displayMode) {
+                return
+            }
+
+            this.displayMode = displayMode
+            notifyDataSetChanged()
+        }
+
         override fun onCreateViewHolder(viewGroup: ViewGroup, i: Int): RomViewHolder {
-            return if (allowRomConfiguration) {
-                val binding = ItemRomConfigurableBinding.inflate(LayoutInflater.from(context), viewGroup, false)
-                ConfigurableRomViewHolder(binding.root, lifecycleScope, listener::onRomClicked, listener::onRomConfigClicked)
-            } else {
-                val binding = ItemRomSimpleBinding.inflate(LayoutInflater.from(context), viewGroup, false)
-                RomViewHolder(binding.root, coroutineScope, listener::onRomClicked)
+            return when (i) {
+                VIEW_TYPE_GRID -> {
+                    val binding = ItemRomGridBinding.inflate(LayoutInflater.from(context), viewGroup, false)
+                    GridRomViewHolder(binding.root, coroutineScope, listener::onRomClicked, listener::onRomConfigClicked)
+                }
+                VIEW_TYPE_LIST_CONFIGURABLE -> {
+                    val binding = ItemRomConfigurableBinding.inflate(LayoutInflater.from(context), viewGroup, false)
+                    ConfigurableRomViewHolder(binding.root, lifecycleScope, listener::onRomClicked, listener::onRomConfigClicked)
+                }
+                else -> {
+                    val binding = ItemRomSimpleBinding.inflate(LayoutInflater.from(context), viewGroup, false)
+                    RomViewHolder(binding.root, coroutineScope, listener::onRomClicked)
+                }
             }
         }
 
@@ -207,10 +268,20 @@ class RomListFragment : Fragment() {
             return roms.size
         }
 
+        override fun getItemViewType(position: Int): Int {
+            return if (displayMode == RomListDisplayMode.GRID) {
+                VIEW_TYPE_GRID
+            } else if (allowRomConfiguration) {
+                VIEW_TYPE_LIST_CONFIGURABLE
+            } else {
+                VIEW_TYPE_LIST_SIMPLE
+            }
+        }
+
         open inner class RomViewHolder(itemView: View, private val coroutineScope: CoroutineScope, onRomClick: (Rom) -> Unit) : RecyclerView.ViewHolder(itemView) {
             private val imageViewRomIcon = itemView.findViewById<ImageView>(R.id.imageRomIcon)
-            private val textViewRomName = itemView.findViewById<TextView>(R.id.textRomName)
-            private val textViewRomPath = itemView.findViewById<TextView>(R.id.textRomPath)
+            private val textViewRomName = itemView.findViewById<TextView?>(R.id.textRomName)
+            private val textViewRomPath = itemView.findViewById<TextView?>(R.id.textRomPath)
             private val imagePlatformLogo = itemView.findViewById<ImageView>(R.id.logoPlatform)
 
             private lateinit var rom: Rom
@@ -226,8 +297,8 @@ class RomListFragment : Fragment() {
 
             open fun setRom(rom: Rom, isEnabled: Boolean) {
                 this.rom = rom
-                textViewRomName.text = rom.config.customName ?: rom.name
-                textViewRomPath.text = rom.fileName
+                textViewRomName?.text = rom.config.customName ?: rom.name
+                textViewRomPath?.text = rom.fileName
                 imageViewRomIcon.setImageDrawable(null)
                 imagePlatformLogo.isVisible = rom.isDsiWareTitle
 
@@ -279,6 +350,25 @@ class RomListFragment : Fragment() {
             init {
                 imageViewButtonRomConfig.setOnClickListener {
                     onRomConfigClick(getRom())
+                }
+            }
+        }
+
+        inner class GridRomViewHolder(
+            itemView: View,
+            coroutineScope: CoroutineScope,
+            onRomClick: (Rom) -> Unit,
+            onRomConfigClick: (Rom) -> Unit
+        ) : RomViewHolder(itemView, coroutineScope, onRomClick) {
+
+            init {
+                itemView.setOnLongClickListener {
+                    if (allowRomConfiguration) {
+                        onRomConfigClick(getRom())
+                        true
+                    } else {
+                        false
+                    }
                 }
             }
         }

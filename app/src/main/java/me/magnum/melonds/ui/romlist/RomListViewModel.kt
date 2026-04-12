@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
@@ -19,6 +20,7 @@ import me.magnum.melonds.common.Permission
 import me.magnum.melonds.common.UriPermissionManager
 import me.magnum.melonds.domain.model.SortingMode
 import me.magnum.melonds.domain.model.SortingOrder
+import me.magnum.melonds.domain.model.RomListDisplayMode
 import me.magnum.melonds.domain.model.rom.Rom
 import me.magnum.melonds.domain.repositories.RomsRepository
 import me.magnum.melonds.domain.repositories.SettingsRepository
@@ -41,6 +43,7 @@ class RomListViewModel @Inject constructor(
     private val _searchQuery = MutableStateFlow("")
     private val _sortingMode = MutableStateFlow(settingsRepository.getRomSortingMode())
     private val _sortingOrder = MutableStateFlow(settingsRepository.getRomSortingOrder())
+    private val _displayMode = MutableStateFlow(settingsRepository.getRomListDisplayMode())
 
     private val _hasSearchDirectories = SubjectSharedFlow<Boolean>()
     val hasSearchDirectories: Flow<Boolean> = _hasSearchDirectories
@@ -50,6 +53,7 @@ class RomListViewModel @Inject constructor(
 
     private val _roms = MutableStateFlow<List<Rom>?>(null)
     val roms = _roms.asStateFlow()
+    val displayMode = _displayMode.asStateFlow()
 
     val onRomIconFilteringChanged = settingsRepository.observeRomIconFiltering()
 
@@ -94,6 +98,14 @@ class RomListViewModel @Inject constructor(
                 SortingMode.RECENTLY_PLAYED -> _roms.value?.sortedWith(buildRecentlyPlayedRomComparator(sortingOrder))
             }
         }.launchIn(viewModelScope)
+
+        viewModelScope.launch {
+            settingsRepository.observeRomListDisplayMode()
+                .distinctUntilChanged()
+                .collect {
+                    _displayMode.value = it
+                }
+        }
     }
 
     fun refreshRoms() {
@@ -124,6 +136,17 @@ class RomListViewModel @Inject constructor(
             _sortingMode.value = sortingMode
             _sortingOrder.value = sortingMode.defaultOrder
         }
+    }
+
+    fun toggleRomListDisplayMode() {
+        val newMode = if (_displayMode.value == RomListDisplayMode.LIST) {
+            RomListDisplayMode.GRID
+        } else {
+            RomListDisplayMode.LIST
+        }
+
+        settingsRepository.setRomListDisplayMode(newMode)
+        _displayMode.value = newMode
     }
 
     fun addRomSearchDirectory(directoryUri: Uri) {

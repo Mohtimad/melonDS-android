@@ -43,6 +43,13 @@
             app:iconSpaceReserved="false"
             android:defaultValue="false" />
 
+    <SwitchPreference
+            android:key="enable_game_fullscreen_in_cutout"
+            android:title="@string/enable_game_fullscreen_in_cutout"
+            android:summary="@string/enable_game_fullscreen_in_cutout_summary"
+            app:iconSpaceReserved="false"
+            android:defaultValue="false" />
+
     <Preference
             android:key="backup_settings"
             android:title="@string/backup_settings"

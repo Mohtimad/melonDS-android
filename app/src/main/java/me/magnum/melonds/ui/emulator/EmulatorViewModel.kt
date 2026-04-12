@@ -743,6 +743,10 @@ class EmulatorViewModel @Inject constructor(
         return settingsRepository.isSustainedPerformanceModeEnabled()
     }
 
+    fun isGameFullScreenInCutoutEnabled(): Boolean {
+        return settingsRepository.isGameFullScreenInCutoutEnabled()
+    }
+
     fun getFpsCounterPosition(): FpsCounterPosition {
         return settingsRepository.getFpsCounterPosition()
     }

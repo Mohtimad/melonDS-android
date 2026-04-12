@@ -32,6 +32,7 @@ import me.magnum.melonds.R
 import me.magnum.melonds.databinding.ActivityRomListBinding
 import me.magnum.melonds.domain.model.ConsoleType
 import me.magnum.melonds.domain.model.DownloadProgress
+import me.magnum.melonds.domain.model.RomListDisplayMode
 import me.magnum.melonds.domain.model.SortingMode
 import me.magnum.melonds.domain.model.Version
 import me.magnum.melonds.domain.model.appupdate.AppUpdate
@@ -117,6 +118,14 @@ class RomListActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.displayMode.collectLatest {
+                    invalidateOptionsMenu()
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.invalidDirectoryAccessEvent.collectLatest {
                     showInvalidDirectoryAccessDialog()
                 }
@@ -181,6 +190,10 @@ class RomListActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.action_toggle_rom_display -> {
+                viewModel.toggleRomListDisplayMode()
+                return true
+            }
             R.id.action_sort_alphabetically -> {
                 viewModel.setRomSorting(SortingMode.ALPHABETICALLY)
                 return true
@@ -213,6 +226,20 @@ class RomListActivity : AppCompatActivity() {
             }
         }
         return false
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val displayToggleItem = menu.findItem(R.id.action_toggle_rom_display)
+        if (displayToggleItem != null) {
+            if (viewModel.displayMode.value == RomListDisplayMode.LIST) {
+                displayToggleItem.setIcon(R.drawable.ic_view_grid)
+                displayToggleItem.setTitle(R.string.action_show_rom_grid)
+            } else {
+                displayToggleItem.setIcon(R.drawable.ic_view_list)
+                displayToggleItem.setTitle(R.string.action_show_rom_list)
+            }
+        }
+        return super.onPrepareOptionsMenu(menu)
     }
 
     private fun addNoSearchDirectoriesFragment() {

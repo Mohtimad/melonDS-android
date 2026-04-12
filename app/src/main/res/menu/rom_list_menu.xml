@@ -34,6 +34,13 @@
     </item>
 
     <item
+        android:id="@+id/action_toggle_rom_display"
+        android:title="@string/action_show_rom_grid"
+        android:icon="@drawable/ic_view_grid"
+        android:orderInCategory="2"
+        app:showAsAction="ifRoom" />
+
+    <item
         android:id="@+id/action_boot_firmware"
         android:title="@string/action_boot_firmware"
         android:icon="@drawable/ic_firmware"

@@ -49,6 +49,8 @@
     <string name="error_load_gba_rom">Could not load GBA ROM</string>
     <string name="action_search_roms">Search ROMs</string>
     <string name="action_sort_roms">Sort ROMs</string>
+    <string name="action_show_rom_grid">Show ROM grid</string>
+    <string name="action_show_rom_list">Show ROM list</string>
     <string name="action_boot_firmware">Boot firmware</string>
     <string name="action_refresh_rom_list">Refresh ROM list</string>
     <string name="hint_search_roms">Search ROMs…</string>
@@ -175,6 +177,8 @@
     <string name="rewind_memory_usage_above_recommended_limit">Memory usage above recommended limit</string>
     <string name="sustained_performance_mode">Sustained performance mode</string>
     <string name="sustained_performance_mode_summary">When enabled, peak performance will be lower but thermal throttling will be less pronounced.</string>
+    <string name="enable_game_fullscreen_in_cutout">Force game fullscreen into cutout area</string>
+    <string name="enable_game_fullscreen_in_cutout_summary">Allows the emulator view to extend into the front camera cutout area to gain screen space during gameplay.</string>
     <string name="check_for_updates">Check for updates</string>
     <string name="check_for_updates_summary">When enabled, the app will periodically check for available updates</string>
     <string name="rom_icon_filtering">Icon filtering</string>
@@ -183,6 +187,7 @@
     <string name="cache_size">Cache size: %s</string>
     <string name="cache_size_calculating">Cache size: calculating…</string>
     <string name="rom_search_directory">Search directory</string>
+    <string name="rom_icon_only">ROM icon</string>
     <string name="use_custom_bios">Use custom BIOS and firmware</string>
     <string name="console_type">Default system</string>
     <string name="internal_firmware_settings">Internal firmware settings</string>
@@ -191,6 +196,14 @@
     <string name="custom_bios_firmware_description">Using a custom BIOS and firmware allows you to launch and navigate in the DS\'s firmware without loading a ROM, just like in a real system</string>
     <string name="bios_directory">DS BIOS directory</string>
     <string name="dsi_bios_directory">DSi BIOS directory</string>
+    <string name="enable_dsi_sd_sync">Enable DSi SD sync to folder</string>
+    <string name="enable_dsi_sd_sync_summary">Syncs the emulated DSi SD card to a folder, similar to desktop melonDS. If no sync folder is set or it is invalid, the app falls back to sd.img in the DSi BIOS directory.</string>
+    <string name="dsi_sd_sync_folder">DSi SD sync folder</string>
+    <string name="dsi_sd_sync_folder_summary">Optional folder synced to the emulated DSi SD card.</string>
+    <string name="enable_dldi">Enable DLDI for homebrew</string>
+    <string name="enable_dldi_summary">Enables the DLDI SD backend for DS homebrew. If no sync folder is set or it is invalid, the app falls back to dldi.bin in the DS BIOS directory.</string>
+    <string name="dldi_sync_folder">DLDI sync folder</string>
+    <string name="dldi_sync_folder_summary">Optional folder synced to the DLDI SD card, similar to desktop melonDS.</string>
     <string name="show_boot_screen">Show boot screen</string>
     <string name="mac_address">MAC address</string>
     <string name="randomize_mac_address">Randomize MAC address</string>

@@ -22,10 +22,14 @@ MelonDSAndroid::EmulatorConfiguration MelonDSAndroidConfiguration::buildEmulator
     jobject dsBios7Uri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsBios7Uri", "Landroid/net/Uri;"));
     jobject dsBios9Uri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsBios9Uri", "Landroid/net/Uri;"));
     jobject dsFirmwareUri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsFirmwareUri", "Landroid/net/Uri;"));
+    jobject dldiSdUri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dldiSdUri", "Landroid/net/Uri;"));
+    jstring dldiSyncFolderString = (jstring) env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dldiSyncFolderPath", "Ljava/lang/String;"));
     jobject dsiBios7Uri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsiBios7Uri", "Landroid/net/Uri;"));
     jobject dsiBios9Uri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsiBios9Uri", "Landroid/net/Uri;"));
     jobject dsiFirmwareUri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsiFirmwareUri", "Landroid/net/Uri;"));
     jobject dsiNandUri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsiNandUri", "Landroid/net/Uri;"));
+    jobject dsiSdUri = env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsiSdUri", "Landroid/net/Uri;"));
+    jstring dsiSdSyncFolderString = (jstring) env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "dsiSdSyncFolderPath", "Ljava/lang/String;"));
     jstring internalFilesDir = (jstring) env->GetObjectField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "internalDirectory", "Ljava/lang/String;"));
     jfloat fastForwardMaxSpeed = env->GetFloatField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "fastForwardSpeedMultiplier", "F"));
     jboolean enableRewind = env->GetBooleanField(emulatorConfiguration, env->GetFieldID(emulatorConfigurationClass, "rewindEnabled", "Z"));
@@ -50,17 +54,23 @@ MelonDSAndroid::EmulatorConfiguration MelonDSAndroidConfiguration::buildEmulator
     jstring dsBios7String = dsBios7Uri ? (jstring) env->CallObjectMethod(dsBios7Uri, uriToStringMethod) : nullptr;
     jstring dsBios9String = dsBios9Uri ? (jstring) env->CallObjectMethod(dsBios9Uri, uriToStringMethod) : nullptr;
     jstring dsFirmwareString = dsFirmwareUri ? (jstring) env->CallObjectMethod(dsFirmwareUri, uriToStringMethod) : nullptr;
+    jstring dldiSdString = dldiSdUri ? (jstring) env->CallObjectMethod(dldiSdUri, uriToStringMethod) : nullptr;
     jstring dsiBios7String = dsiBios7Uri ? (jstring) env->CallObjectMethod(dsiBios7Uri, uriToStringMethod) : nullptr;
     jstring dsiBios9String = dsiBios9Uri ? (jstring) env->CallObjectMethod(dsiBios9Uri, uriToStringMethod) : nullptr;
     jstring dsiFirmwareString = dsiFirmwareUri ? (jstring) env->CallObjectMethod(dsiFirmwareUri, uriToStringMethod) : nullptr;
     jstring dsiNandString = dsiNandUri ? (jstring) env->CallObjectMethod(dsiNandUri, uriToStringMethod) : nullptr;
+    jstring dsiSdString = dsiSdUri ? (jstring) env->CallObjectMethod(dsiSdUri, uriToStringMethod) : nullptr;
     const char* dsBios7Path = dsBios7Uri ? env->GetStringUTFChars(dsBios7String, &isCopy) : nullptr;
     const char* dsBios9Path = dsBios9Uri ? env->GetStringUTFChars(dsBios9String, &isCopy) : nullptr;
     const char* dsFirmwarePath = dsFirmwareUri ? env->GetStringUTFChars(dsFirmwareString, &isCopy) : nullptr;
+    const char* dldiSdPath = dldiSdUri ? env->GetStringUTFChars(dldiSdString, &isCopy) : nullptr;
+    const char* dldiSyncFolderPath = dldiSyncFolderString ? env->GetStringUTFChars(dldiSyncFolderString, &isCopy) : nullptr;
     const char* dsiBios7Path = dsiBios7Uri ? env->GetStringUTFChars(dsiBios7String, &isCopy) : nullptr;
     const char* dsiBios9Path = dsiBios9Uri ? env->GetStringUTFChars(dsiBios9String, &isCopy) : nullptr;
     const char* dsiFirmwarePath = dsiFirmwareUri ? env->GetStringUTFChars(dsiFirmwareString, &isCopy) : nullptr;
     const char* dsiNandPath = dsiNandUri ? env->GetStringUTFChars(dsiNandString, &isCopy) : nullptr;
+    const char* dsiSdPath = dsiSdUri ? env->GetStringUTFChars(dsiSdString, &isCopy) : nullptr;
+    const char* dsiSdSyncFolderPath = dsiSdSyncFolderString ? env->GetStringUTFChars(dsiSdSyncFolderString, &isCopy) : nullptr;
     const char* internalDir = env->GetStringUTFChars(internalFilesDir, nullptr);
 
     MelonDSAndroid::EmulatorConfiguration finalEmulatorConfiguration;
@@ -90,8 +100,22 @@ MelonDSAndroid::EmulatorConfiguration MelonDSAndroidConfiguration::buildEmulator
     finalEmulatorConfiguration.rewindCaptureSpacingSeconds = rewindPeriodSeconds;
     finalEmulatorConfiguration.rewindLengthSeconds = rewindWindowSeconds;
     finalEmulatorConfiguration.renderSettings = std::move(buildRenderSettings(env, videoRenderer, rendererConfigurationObject));
-    finalEmulatorConfiguration.dsiSdCardSettings = MelonDSAndroid::SdCardSettings { .enabled = false };
-    finalEmulatorConfiguration.dldiSdCardSettings = MelonDSAndroid::SdCardSettings { .enabled = false };
+    finalEmulatorConfiguration.dsiSdCardSettings = MelonDSAndroid::SdCardSettings {
+        .enabled = dsiSdPath != nullptr,
+        .imagePath = const_cast<char*>(dsiSdPath),
+        .imageSize = 0,
+        .readOnly = false,
+        .folderSync = dsiSdSyncFolderPath != nullptr,
+        .folderPath = const_cast<char*>(dsiSdSyncFolderPath)
+    };
+    finalEmulatorConfiguration.dldiSdCardSettings = MelonDSAndroid::SdCardSettings {
+        .enabled = dldiSdPath != nullptr,
+        .imagePath = const_cast<char*>(dldiSdPath),
+        .imageSize = 0,
+        .readOnly = false,
+        .folderSync = dldiSyncFolderPath != nullptr,
+        .folderPath = const_cast<char*>(dldiSyncFolderPath)
+    };
     finalEmulatorConfiguration.renderer = videoRenderer;
     return finalEmulatorConfiguration;
 }

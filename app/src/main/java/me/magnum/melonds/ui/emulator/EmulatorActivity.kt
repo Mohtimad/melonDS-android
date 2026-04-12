@@ -7,6 +7,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.Build
 import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -27,6 +28,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.os.ConfigurationCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -265,6 +267,7 @@ class EmulatorActivity : AppCompatActivity() {
     }
     private val showAchievementList = mutableStateOf(false)
     private val showPendingSubmissionsDialog = mutableStateOf(false)
+    private val useDisplayCutoutForGame by lazy { viewModel.isGameFullScreenInCutoutEnabled() }
 
     private val activeOverlays = EmulatorOverlayTracker(
         onOverlaysCleared = {
@@ -283,10 +286,15 @@ class EmulatorActivity : AppCompatActivity() {
         lifecycleOwnerProvider.setCurrentLifecycleOwner(this)
         binding = ActivityEmulatorBinding.inflate(layoutInflater)
         supportRequestWindowFeature(Window.FEATURE_NO_TITLE)
+        configureDisplayCutoutMode()
         setContentView(binding.root)
         setupFullscreen()
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val insets = if (useDisplayCutoutForGame) {
+                Insets.NONE
+            } else {
+                windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            }
             view.setPadding(
                 insets.left,
                 insets.top,
@@ -699,8 +707,28 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun setupFullscreen() {
         window.insetsControllerCompat?.let {
-            it.hide(WindowInsetsCompat.Type.navigationBars())
+            if (useDisplayCutoutForGame) {
+                it.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                it.hide(WindowInsetsCompat.Type.navigationBars())
+            }
             it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun configureDisplayCutoutMode() {
+        if (!useDisplayCutoutForGame || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return
+        }
+
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = mode
         }
     }
 

@@ -2,6 +2,7 @@ package me.magnum.melonds.impl.emulator
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -44,6 +45,18 @@ class AndroidEmulatorManager(
     private val permissionHandler: PermissionHandler,
     private val cameraManager: DSiCameraSourceMultiplexer,
 ) : EmulatorManager {
+    private val dldiFolderSyncManager = FolderSyncManager(
+        context = context,
+        internalSyncDirectoryName = "dldi-sync",
+        internalImageFileName = "dldi-sync.bin",
+    )
+    private val dsiSdFolderSyncManager = FolderSyncManager(
+        context = context,
+        internalSyncDirectoryName = "dsi-sd-sync",
+        internalImageFileName = "dsi-sd-sync.img",
+    )
+    private var activeDldiFolderSyncUri: Uri? = null
+    private var activeDsiSdFolderSyncUri: Uri? = null
 
     private val _emulatorEvents = MutableSharedFlow<EmulatorEvent>(extraBufferCapacity = Int.MAX_VALUE)
     override val emulatorEvents: Flow<EmulatorEvent> = _emulatorEvents.asSharedFlow()
@@ -93,7 +106,8 @@ class AndroidEmulatorManager(
             val fileRomProcessor = romFileProcessorFactory.getFileRomProcessorForDocument(fileRomDocument)
             val romUri = fileRomProcessor?.getRealRomUri(rom)?.await() ?: throw RomLoadException("Unsupported ROM file extension: ${fileRomDocument.extension}")
 
-            setupEmulator(getRomEmulatorConfiguration(rom))
+            flushFolderSyncs()
+            setupEmulator(getPreparedRomEmulatorConfiguration(rom))
 
             val sram = try {
                 sramProvider.getSramForRom(rom)
@@ -132,7 +146,8 @@ class AndroidEmulatorManager(
 
     override suspend fun loadFirmware(consoleType: ConsoleType): FirmwareLaunchResult {
         return withContext(Dispatchers.IO) {
-            setupEmulator(getFirmwareEmulatorConfiguration(consoleType))
+            flushFolderSyncs()
+            setupEmulator(getPreparedFirmwareEmulatorConfiguration(consoleType))
             val result = MelonEmulator.bootFirmware()
             if (result != MelonEmulator.FirmwareLoadResult.SUCCESS) {
                 cameraManager.stopCurrentCameraSource()
@@ -147,12 +162,12 @@ class AndroidEmulatorManager(
     }
 
     override suspend fun updateRomEmulatorConfiguration(rom: Rom) {
-        val configuration = getRomEmulatorConfiguration(rom)
+        val configuration = getPreparedRomEmulatorConfiguration(rom)
         MelonEmulator.updateEmulatorConfiguration(configuration)
     }
 
     override suspend fun updateFirmwareEmulatorConfiguration(consoleType: ConsoleType) {
-        val configuration = getFirmwareEmulatorConfiguration(consoleType)
+        val configuration = getPreparedFirmwareEmulatorConfiguration(consoleType)
         MelonEmulator.updateEmulatorConfiguration(configuration)
     }
 
@@ -212,11 +227,13 @@ class AndroidEmulatorManager(
 
     override fun stopEmulator() {
         MelonEmulator.stopEmulation()
+        flushFolderSyncs()
         cameraManager.stopCurrentCameraSource()
         messageQueue.stop()
     }
 
     override fun cleanEmulator() {
+        flushFolderSyncs()
         cameraManager.dispose()
         messageQueue.cleanup()
     }
@@ -244,6 +261,14 @@ class AndroidEmulatorManager(
         ).run { getPermissionAdjustedConfiguration(this) }
     }
 
+    private suspend fun getPreparedRomEmulatorConfiguration(rom: Rom): EmulatorConfiguration {
+        return prepareFolderSyncs(getRomEmulatorConfiguration(rom))
+    }
+
+    private suspend fun getPreparedFirmwareEmulatorConfiguration(consoleType: ConsoleType): EmulatorConfiguration {
+        return prepareFolderSyncs(getFirmwareEmulatorConfiguration(consoleType))
+    }
+
     private suspend fun getFirmwareEmulatorConfiguration(consoleType: ConsoleType): EmulatorConfiguration {
         return settingsRepository.getEmulatorConfiguration().copy(
             consoleType = consoleType,
@@ -268,6 +293,78 @@ class AndroidEmulatorManager(
         }
 
         return originalConfiguration
+    }
+
+    private fun prepareFolderSyncs(configuration: EmulatorConfiguration): EmulatorConfiguration {
+        val withPreparedDsiSd = prepareDsiSdFolderSync(configuration)
+        return prepareDldiFolderSync(withPreparedDsiSd)
+    }
+
+    private fun prepareDldiFolderSync(configuration: EmulatorConfiguration): EmulatorConfiguration {
+        val syncFolderUri = settingsRepository.getDldiFolderSyncDirectory()
+        if (configuration.dldiSyncFolderPath == null || syncFolderUri == null) {
+            activeDldiFolderSyncUri = null
+            return configuration
+        }
+
+        val preparedSync = dldiFolderSyncManager.prepareSync(syncFolderUri) ?: return configuration.copy(
+            dldiSdUri = getFallbackDldiImageUri(),
+            dldiSyncFolderPath = null,
+        )
+
+        activeDldiFolderSyncUri = syncFolderUri
+        return configuration.copy(
+            dldiSdUri = preparedSync.imagePath.toUri(),
+            dldiSyncFolderPath = preparedSync.folderPath,
+        )
+    }
+
+    private fun prepareDsiSdFolderSync(configuration: EmulatorConfiguration): EmulatorConfiguration {
+        val syncFolderUri = settingsRepository.getDsiSdFolderSyncDirectory()
+        if (configuration.dsiSdSyncFolderPath == null || syncFolderUri == null) {
+            activeDsiSdFolderSyncUri = null
+            return configuration
+        }
+
+        val preparedSync = dsiSdFolderSyncManager.prepareSync(syncFolderUri) ?: return configuration.copy(
+            dsiSdUri = getFallbackDsiSdImageUri(),
+            dsiSdSyncFolderPath = null,
+        )
+
+        activeDsiSdFolderSyncUri = syncFolderUri
+        return configuration.copy(
+            dsiSdUri = preparedSync.imagePath.toUri(),
+            dsiSdSyncFolderPath = preparedSync.folderPath,
+        )
+    }
+
+    private fun getFallbackDldiImageUri(): Uri? {
+        val dsBiosDirectory = settingsRepository.getDsBiosDirectory() ?: return null
+        val dsDirectory = DocumentFile.fromTreeUri(context, dsBiosDirectory) ?: return null
+        return dsDirectory.findFile("dldi.bin")?.uri
+    }
+
+    private fun getFallbackDsiSdImageUri(): Uri? {
+        val dsiBiosDirectory = settingsRepository.getDsiBiosDirectory() ?: return null
+        val dsiDirectory = DocumentFile.fromTreeUri(context, dsiBiosDirectory) ?: return null
+        return dsiDirectory.findFile("sd.img")?.uri
+    }
+
+    private fun flushFolderSyncs() {
+        flushDldiFolderSync()
+        flushDsiSdFolderSync()
+    }
+
+    private fun flushDldiFolderSync() {
+        val syncUri = activeDldiFolderSyncUri ?: return
+        dldiFolderSyncManager.exportSync(syncUri)
+        activeDldiFolderSyncUri = null
+    }
+
+    private fun flushDsiSdFolderSync() {
+        val syncUri = activeDsiSdFolderSyncUri ?: return
+        dsiSdFolderSyncManager.exportSync(syncUri)
+        activeDsiSdFolderSyncUri = null
     }
 
     private fun getStopReason(internalReason: Int): EmulatorEvent.Stop.Reason? {

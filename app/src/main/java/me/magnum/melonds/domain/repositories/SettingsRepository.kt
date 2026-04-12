@@ -17,17 +17,23 @@ interface SettingsRepository {
     fun getFastForwardSpeedMultiplier(): Float
     fun isRewindEnabled(): Boolean
     fun isSustainedPerformanceModeEnabled(): Boolean
+    fun isGameFullScreenInCutoutEnabled(): Boolean
 
     fun getRomSearchDirectories(): Array<Uri>
     fun clearRomSearchDirectories()
     fun getRomIconFiltering(): RomIconFiltering
     fun getRomCacheMaxSize(): SizeUnit
+    fun getRomListDisplayMode(): RomListDisplayMode
 
     fun getDefaultConsoleType(): ConsoleType
     fun getFirmwareConfiguration(): FirmwareConfiguration
     fun useCustomBios(): Boolean
     fun getDsBiosDirectory(): Uri?
     fun getDsiBiosDirectory(): Uri?
+    fun isDldiEnabled(): Boolean
+    fun getDldiFolderSyncDirectory(): Uri?
+    fun isDsiSdSyncEnabled(): Boolean
+    fun getDsiSdFolderSyncDirectory(): Uri?
     fun showBootScreen(): Boolean
     fun isJitEnabled(): Boolean
 
@@ -69,6 +75,7 @@ interface SettingsRepository {
 
     fun observeTheme(): Flow<Theme>
     fun observeRomIconFiltering(): Flow<RomIconFiltering>
+    fun observeRomListDisplayMode(): Flow<RomListDisplayMode>
     fun observeRomSearchDirectories(): Flow<Array<Uri>>
     fun observeSelectedLayoutId(): Flow<UUID>
     fun observeDSiCameraSource(): Flow<DSiCameraSourceType>
@@ -76,10 +83,13 @@ interface SettingsRepository {
 
     fun setDsBiosDirectory(directoryUri: Uri)
     fun setDsiBiosDirectory(directoryUri: Uri)
+    fun setDldiFolderSyncDirectory(directoryUri: Uri)
+    fun setDsiSdFolderSyncDirectory(directoryUri: Uri)
     fun addRomSearchDirectory(directoryUri: Uri)
     fun setControllerConfiguration(controllerConfiguration: ControllerConfiguration)
     fun setRomSortingMode(sortingMode: SortingMode)
     fun setRomSortingOrder(sortingOrder: SortingOrder)
+    fun setRomListDisplayMode(displayMode: RomListDisplayMode)
     fun setSelectedLayoutId(layoutId: UUID)
 
     fun observeRenderConfiguration(): Flow<RendererConfiguration>

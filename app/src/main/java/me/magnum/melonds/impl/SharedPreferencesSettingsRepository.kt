@@ -38,6 +38,7 @@ import me.magnum.melonds.domain.model.FpsCounterPosition
 import me.magnum.melonds.domain.model.MacAddress
 import me.magnum.melonds.domain.model.MicSource
 import me.magnum.melonds.domain.model.RendererConfiguration
+import me.magnum.melonds.domain.model.RomListDisplayMode
 import me.magnum.melonds.domain.model.RomIconFiltering
 import me.magnum.melonds.domain.model.SaveStateLocation
 import me.magnum.melonds.domain.model.SizeUnit
@@ -54,6 +55,7 @@ import me.magnum.melonds.impl.dtos.input.ControllerConfigurationDto
 import me.magnum.melonds.impl.input.ControllerConfigurationFactory
 import me.magnum.melonds.ui.Theme
 import me.magnum.melonds.utils.enumValueOfIgnoreCase
+import me.magnum.melonds.utils.FileUtils
 import java.io.File
 import java.util.UUID
 import kotlin.math.pow
@@ -141,6 +143,21 @@ class SharedPreferencesSettingsRepository(
         val dsiDirDocument = dsiBiosDirUri?.let {
             DocumentFile.fromTreeUri(context, it)
         }
+        val dldiFolderUri = getDldiFolderSyncDirectory()
+        val dldiFolderPath = if (isDldiEnabled()) FileUtils.getAbsolutePathFromSAFUri(context, dldiFolderUri) else null
+        val hasValidDldiFolder = !dldiFolderPath.isNullOrBlank()
+        val dsiSdFolderUri = getDsiSdFolderSyncDirectory()
+        val dsiSdFolderPath = if (isDsiSdSyncEnabled()) FileUtils.getAbsolutePathFromSAFUri(context, dsiSdFolderUri) else null
+        val hasValidDsiSdFolder = !dsiSdFolderPath.isNullOrBlank()
+        val dldiImageUri = when {
+            !isDldiEnabled() -> null
+            hasValidDldiFolder -> File(context.filesDir, "dldi-sync.bin").absolutePath.toUri()
+            else -> dsDirDocument?.findFile("dldi.bin")?.uri
+        }
+        val dsiSdImageUri = when {
+            hasValidDsiSdFolder -> File(context.filesDir, "dsi-sd-sync.img").absolutePath.toUri()
+            else -> dsiDirDocument?.findFile("sd.img")?.uri
+        }
 
         return EmulatorConfiguration(
             useCustomBios(),
@@ -148,10 +165,14 @@ class SharedPreferencesSettingsRepository(
             dsDirDocument?.findFile("bios7.bin")?.uri,
             dsDirDocument?.findFile("bios9.bin")?.uri,
             dsDirDocument?.findFile("firmware.bin")?.uri,
+            dldiImageUri,
+            if (hasValidDldiFolder) dldiFolderPath else null,
             dsiDirDocument?.findFile("bios7.bin")?.uri,
             dsiDirDocument?.findFile("bios9.bin")?.uri,
             dsiDirDocument?.findFile("firmware.bin")?.uri,
             dsiDirDocument?.findFile("nand.bin")?.uri,
+            dsiSdImageUri,
+            if (hasValidDsiSdFolder) dsiSdFolderPath else null,
             context.filesDir.absolutePath,
             getFastForwardSpeedMultiplier(),
             isRewindEnabled(),
@@ -188,6 +209,10 @@ class SharedPreferencesSettingsRepository(
         return preferences.getBoolean("enable_sustained_performance", false)
     }
 
+    override fun isGameFullScreenInCutoutEnabled(): Boolean {
+        return preferences.getBoolean("enable_game_fullscreen_in_cutout", false)
+    }
+
     override fun getRomSearchDirectories(): Array<Uri> {
         val dirPreference = preferences.getStringSet("rom_search_dirs", emptySet())
         return dirPreference?.map { it.toUri() }?.toTypedArray() ?: emptyArray()
@@ -202,6 +227,11 @@ class SharedPreferencesSettingsRepository(
     override fun getRomIconFiltering(): RomIconFiltering {
         val romIconFilteringPreference = preferences.getString("rom_icon_filtering", "none")!!
         return enumValueOfIgnoreCase(romIconFilteringPreference)
+    }
+
+    override fun getRomListDisplayMode(): RomListDisplayMode {
+        val displayModePreference = preferences.getString("rom_list_display_mode", "list")!!
+        return enumValueOfIgnoreCase<RomListDisplayMode>(displayModePreference)
     }
 
     override fun getRomCacheMaxSize(): SizeUnit {
@@ -266,6 +296,24 @@ class SharedPreferencesSettingsRepository(
 
     override fun getDsiBiosDirectory(): Uri? {
         val dirPreference = preferences.getStringSet("dsi_bios_dir", null)?.firstOrNull()
+        return dirPreference?.toUri()
+    }
+
+    override fun isDldiEnabled(): Boolean {
+        return preferences.getBoolean("enable_dldi", false)
+    }
+
+    override fun getDldiFolderSyncDirectory(): Uri? {
+        val dirPreference = preferences.getStringSet("dldi_folder_sync_dir", null)?.firstOrNull()
+        return dirPreference?.toUri()
+    }
+
+    override fun isDsiSdSyncEnabled(): Boolean {
+        return preferences.getBoolean("enable_dsi_sd_sync", false)
+    }
+
+    override fun getDsiSdFolderSyncDirectory(): Uri? {
+        val dirPreference = preferences.getStringSet("dsi_sd_sync_dir", null)?.firstOrNull()
         return dirPreference?.toUri()
     }
 
@@ -528,6 +576,18 @@ class SharedPreferencesSettingsRepository(
         }
     }
 
+    override fun setDldiFolderSyncDirectory(directoryUri: Uri) {
+        preferences.edit {
+            putStringSet("dldi_folder_sync_dir", setOf(directoryUri.toString()))
+        }
+    }
+
+    override fun setDsiSdFolderSyncDirectory(directoryUri: Uri) {
+        preferences.edit {
+            putStringSet("dsi_sd_sync_dir", setOf(directoryUri.toString()))
+        }
+    }
+
     override fun addRomSearchDirectory(directoryUri: Uri) {
         preferences.edit {
             putStringSet("rom_search_dirs", setOf(directoryUri.toString()))
@@ -561,6 +621,12 @@ class SharedPreferencesSettingsRepository(
         }
     }
 
+    override fun setRomListDisplayMode(displayMode: RomListDisplayMode) {
+        preferences.edit {
+            putString("rom_list_display_mode", displayMode.toString().lowercase())
+        }
+    }
+
     override fun setSelectedLayoutId(layoutId: UUID) {
         preferences.edit {
             putString("input_layout_id", layoutId.toString())
@@ -576,6 +642,12 @@ class SharedPreferencesSettingsRepository(
     override fun observeRomIconFiltering(): Flow<RomIconFiltering> {
         return getOrCreatePreferenceSharedFlow("rom_icon_filtering") {
             getRomIconFiltering()
+        }
+    }
+
+    override fun observeRomListDisplayMode(): Flow<RomListDisplayMode> {
+        return getOrCreatePreferenceSharedFlow("rom_list_display_mode") {
+            getRomListDisplayMode()
         }
     }
 
