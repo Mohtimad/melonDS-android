@@ -139,7 +139,6 @@ dependencies {
     implementation(libs.android.material)
 
     implementation(platform(libs.compose.bom))
-    implementation(libs.accompanist.systemuicontroller)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material)
     implementation(libs.compose.material3)
@@ -159,8 +158,6 @@ dependencies {
     implementation(libs.markwon)
     implementation(libs.markwon.imagepicasso)
     implementation(libs.markwon.linkify)
-    implementation(libs.rxjava)
-    implementation(libs.rxjava.android)
     implementation(libs.commons.compress)
     implementation(libs.xz)
 

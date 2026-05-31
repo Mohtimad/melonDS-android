@@ -5,9 +5,9 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
-import android.os.Build
 import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -15,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.widget.RelativeLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,13 +27,14 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.os.ConfigurationCompat
-import androidx.core.graphics.Insets
+import androidx.core.graphics.Insets as CoreInsets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isGone
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -59,6 +59,7 @@ import me.magnum.melonds.domain.model.ControllerConfiguration
 import me.magnum.melonds.domain.model.FpsCounterPosition
 import me.magnum.melonds.domain.model.Rect
 import me.magnum.melonds.domain.model.SaveStateSlot
+import me.magnum.melonds.domain.model.layout.Insets as LayoutInsets
 import me.magnum.melonds.domain.model.layout.LayoutComponent
 import me.magnum.melonds.domain.model.layout.ScreenFold
 import me.magnum.melonds.domain.model.rom.Rom
@@ -72,6 +73,7 @@ import me.magnum.melonds.impl.system.AppForegroundStateObserver
 import me.magnum.melonds.parcelables.RomInfoParcelable
 import me.magnum.melonds.parcelables.RomParcelable
 import me.magnum.melonds.ui.cheats.CheatsActivity
+import me.magnum.melonds.ui.common.rom.EmulatorLaunchValidatorDelegate
 import me.magnum.melonds.ui.emulator.component.EmulatorOverlayTracker
 import me.magnum.melonds.ui.emulator.input.ConnectedControllerManager
 import me.magnum.melonds.ui.emulator.input.EmulatorRumbleManager
@@ -183,6 +185,7 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     private val connectedControllerManager = ConnectedControllerManager()
+    private lateinit var emulatorLaunchValidatorDelegate: EmulatorLaunchValidatorDelegate
     private lateinit var emulatorRumbleManager: EmulatorRumbleManager
     private lateinit var frameRenderCoordinator: FrameRenderCoordinator
     private lateinit var choreographerFrameRenderer: ChoreographerFrameRenderer
@@ -291,7 +294,7 @@ class EmulatorActivity : AppCompatActivity() {
         setupFullscreen()
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
             val insets = if (useDisplayCutoutForGame) {
-                Insets.NONE
+                CoreInsets.NONE
             } else {
                 windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             }
@@ -301,12 +304,32 @@ class EmulatorActivity : AppCompatActivity() {
                 insets.right,
                 insets.bottom,
             )
+            binding.listRewind.setPadding(insets.left, 0, insets.right, insets.bottom)
+            binding.textFps.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                setMargins(insets.left, insets.top, insets.right, insets.bottom)
+            }
+
+            val uiInsets = LayoutInsets(insets.left, insets.top, insets.right, insets.bottom)
+            viewModel.setUiInsets(uiInsets)
 
             WindowInsetsCompat.CONSUMED
         }
 
         onBackPressedDispatcher.addCallback(backPressedCallback)
 
+        emulatorLaunchValidatorDelegate = EmulatorLaunchValidatorDelegate(this, object : EmulatorLaunchValidatorDelegate.Callback {
+            override fun onRomValidated(rom: Rom) {
+                viewModel.onRomLaunchValidated(rom)
+            }
+
+            override fun onFirmwareValidated(consoleType: ConsoleType) {
+                viewModel.onFirmwareLaunchValidated(consoleType)
+            }
+
+            override fun onValidationAborted() {
+                finish()
+            }
+        })
         emulatorRumbleManager = EmulatorRumbleManager(this, lifecycleScope, connectedControllerManager)
         frameRenderCoordinator = FrameRenderCoordinator()
         choreographerFrameRenderer = ChoreographerFrameRendererFactory.createFrameRenderer(frameRenderCoordinator)
@@ -534,12 +557,16 @@ class EmulatorActivity : AppCompatActivity() {
                             binding.textFps.isGone = true
                             binding.textLoading.isGone = true
                         }
-                        EmulatorState.LoadingFirmware,
-                        EmulatorState.LoadingRom -> {
-                            binding.viewLayoutControls.isInvisible = true
-                            binding.textFps.isGone = true
-                            binding.textLoading.isVisible = true
+                        is EmulatorState.ValidatingFirmware -> {
+                            showLoadingState()
+                            emulatorLaunchValidatorDelegate.validateFirmware(it.consoleType)
                         }
+                        is EmulatorState.ValidatingRom -> {
+                            showLoadingState()
+                            emulatorLaunchValidatorDelegate.validateRom(it.rom)
+                        }
+                        EmulatorState.LoadingFirmware,
+                        EmulatorState.LoadingRom -> showLoadingState()
                         is EmulatorState.RunningRom,
                         is EmulatorState.RunningFirmware -> {
                             setupSustainedPerformanceMode()
@@ -742,7 +769,7 @@ class EmulatorActivity : AppCompatActivity() {
             binding.textFps.isGone = true
         } else {
             binding.textFps.isVisible = true
-            val newParams = ConstraintLayout.LayoutParams(RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT)
+            val newParams = binding.textFps.layoutParams as ConstraintLayout.LayoutParams
             when (fpsCounterPosition) {
                 FpsCounterPosition.TOP_LEFT -> {
                     newParams.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
@@ -822,6 +849,14 @@ class EmulatorActivity : AppCompatActivity() {
             topView?.onTop ?: false,
             bottomView?.onTop ?: false,
         )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val touchScreenArea = bottomView?.getRect()?.let {
+                val rect = android.graphics.Rect(it.x, it.y, it.right, it.bottom)
+                listOf(rect)
+            }
+            window?.systemGestureExclusionRects = touchScreenArea.orEmpty()
+        }
     }
 
     private fun setupInputHandling(controllerConfiguration: ControllerConfiguration) {
@@ -980,6 +1015,12 @@ class EmulatorActivity : AppCompatActivity() {
         activeOverlays.removeActiveOverlay(EmulatorOverlay.REWIND_WINDOW)
         binding.root.transitionToState(R.id.rewind_hidden)
         viewModel.resumeEmulator()
+    }
+
+    private fun showLoadingState() {
+        binding.viewLayoutControls.isInvisible = true
+        binding.textFps.isGone = true
+        binding.textLoading.isVisible = true
     }
 
     private fun updateOrientation(configuration: Configuration) {

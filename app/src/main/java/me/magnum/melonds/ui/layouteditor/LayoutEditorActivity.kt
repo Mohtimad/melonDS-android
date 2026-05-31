@@ -17,7 +17,7 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
-import androidx.core.graphics.Insets
+import androidx.core.graphics.Insets as CoreInsets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -31,6 +31,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import me.magnum.melonds.R
 import me.magnum.melonds.domain.model.Rect
+import me.magnum.melonds.domain.model.layout.Insets as LayoutInsets
 import me.magnum.melonds.domain.model.layout.ScreenFold
 import me.magnum.melonds.domain.model.ui.Orientation
 import me.magnum.melonds.extensions.insetsControllerCompat
@@ -49,7 +50,6 @@ import javax.inject.Inject
 class LayoutEditorActivity : AppCompatActivity() {
     companion object {
         const val KEY_LAYOUT_ID = "layout_id"
-        const val KEY_IS_EXTERNAL = "is_external"
     }
 
     enum class MenuOption(@field:StringRes val stringRes: Int) {
@@ -147,7 +147,7 @@ class LayoutEditorActivity : AppCompatActivity() {
         setContentView(container)
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
             val insets = if (useDisplayCutoutForLayout) {
-                Insets.NONE
+                CoreInsets.NONE
             } else {
                 windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             }
@@ -157,8 +157,12 @@ class LayoutEditorActivity : AppCompatActivity() {
                 insets.right,
                 insets.bottom,
             )
+            val uiInsets = LayoutInsets(insets.left, insets.top, insets.right, insets.bottom)
+            storeLayoutChanges()
+            viewModel.setUiInsets(uiInsets)
 
-            WindowInsetsCompat.CONSUMED
+            // Do not consume insets here
+            windowInsets
         }
 
         onBackPressedDispatcher.addCallback(object : OnBackPressedCallback(true) {
