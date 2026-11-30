@@ -145,6 +145,14 @@ namespace MelonDSAndroid
         {
             instance->loadGbaMemoryExpansion();
         }
+        else if (gbaSlotConfig->type == MOTION_PAK_HOMEBREW)
+        {
+            instance->loadMotionPakHomebrew();
+        }
+        else if (gbaSlotConfig->type == MOTION_PAK_RETAIL)
+        {
+            instance->loadMotionPakRetail();
+        }
 
         return 0;
     }
@@ -182,6 +190,12 @@ namespace MelonDSAndroid
             instance->releaseKey(key);
     }
 
+    void updateMotionData(float ax, float ay, float az, float rx, float ry, float rz)
+    {
+        if (instance)
+            instance->updateMotionData(ax, ay, az, rx, ry, rz);
+    }
+
     void start()
     {
         startAudio();
@@ -211,6 +225,9 @@ namespace MelonDSAndroid
 
     void resume()
     {
+        if (instance && currentConfiguration && currentConfiguration->syncRtcOnResume)
+            instance->syncRtcToSystem();
+
         startAudio();
     }
 
@@ -382,4 +399,3 @@ namespace MelonDSAndroid
         openGlContext->Release();
     }
 }
-

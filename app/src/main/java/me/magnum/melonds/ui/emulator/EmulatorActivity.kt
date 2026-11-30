@@ -62,7 +62,9 @@ import me.magnum.melonds.domain.model.SaveStateSlot
 import me.magnum.melonds.domain.model.layout.Insets as LayoutInsets
 import me.magnum.melonds.domain.model.layout.LayoutComponent
 import me.magnum.melonds.domain.model.layout.ScreenFold
+import me.magnum.melonds.domain.model.rewind.RewindWindowPosition
 import me.magnum.melonds.domain.model.rom.Rom
+import me.magnum.melonds.domain.model.rom.config.RomGbaSlotConfig
 import me.magnum.melonds.domain.model.ui.Orientation
 import me.magnum.melonds.extensions.insetsControllerCompat
 import me.magnum.melonds.extensions.setLayoutOrientation
@@ -76,6 +78,7 @@ import me.magnum.melonds.ui.cheats.CheatsActivity
 import me.magnum.melonds.ui.common.rom.EmulatorLaunchValidatorDelegate
 import me.magnum.melonds.ui.emulator.component.EmulatorOverlayTracker
 import me.magnum.melonds.ui.emulator.input.ConnectedControllerManager
+import me.magnum.melonds.ui.emulator.input.EmulatorMotionManager
 import me.magnum.melonds.ui.emulator.input.EmulatorRumbleManager
 import me.magnum.melonds.ui.emulator.input.FrontendInputHandler
 import me.magnum.melonds.ui.emulator.input.INativeInputListener
@@ -87,6 +90,7 @@ import me.magnum.melonds.ui.emulator.model.EmulatorUiEvent
 import me.magnum.melonds.ui.emulator.model.LaunchArgs
 import me.magnum.melonds.ui.emulator.model.PauseMenu
 import me.magnum.melonds.ui.emulator.model.RAEventUi
+import me.magnum.melonds.ui.emulator.model.RewindWindowState
 import me.magnum.melonds.ui.emulator.model.RumbleEvent
 import me.magnum.melonds.ui.emulator.model.RuntimeInputLayoutConfiguration
 import me.magnum.melonds.ui.emulator.model.ToastEvent
@@ -94,13 +98,12 @@ import me.magnum.melonds.ui.emulator.render.ChoreographerFrameRenderer
 import me.magnum.melonds.ui.emulator.render.ChoreographerFrameRendererFactory
 import me.magnum.melonds.ui.emulator.render.ExternalPresentation
 import me.magnum.melonds.ui.emulator.render.FrameRenderCoordinator
-import me.magnum.melonds.ui.emulator.rewind.EdgeSpacingDecorator
-import me.magnum.melonds.ui.emulator.rewind.RewindSaveStateAdapter
 import me.magnum.melonds.ui.emulator.rewind.model.RewindWindow
 import me.magnum.melonds.ui.emulator.rom.SaveStateAdapter
 import me.magnum.melonds.ui.emulator.ui.AchievementListDialog
 import me.magnum.melonds.ui.emulator.ui.AchievementUpdatesUi
 import me.magnum.melonds.ui.emulator.ui.PendingSubmissionsDialog
+import me.magnum.melonds.ui.emulator.ui.RewindWindowUi
 import me.magnum.melonds.ui.layouteditor.model.LayoutTarget
 import me.magnum.melonds.ui.settings.SettingsActivity
 import me.magnum.melonds.ui.theme.MelonTheme
@@ -187,6 +190,7 @@ class EmulatorActivity : AppCompatActivity() {
     private val connectedControllerManager = ConnectedControllerManager()
     private lateinit var emulatorLaunchValidatorDelegate: EmulatorLaunchValidatorDelegate
     private lateinit var emulatorRumbleManager: EmulatorRumbleManager
+    private lateinit var emulatorMotionManager: EmulatorMotionManager
     private lateinit var frameRenderCoordinator: FrameRenderCoordinator
     private lateinit var choreographerFrameRenderer: ChoreographerFrameRenderer
     private lateinit var mainScreenRenderer: DSRenderer
@@ -264,10 +268,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    private val rewindSaveStateAdapter = RewindSaveStateAdapter {
-        viewModel.rewindToState(it)
-        closeRewindWindow()
-    }
+    private val rewindWindowState = mutableStateOf<RewindWindowState>(RewindWindowState.Hidden)
     private val showAchievementList = mutableStateOf(false)
     private val showPendingSubmissionsDialog = mutableStateOf(false)
     private val useDisplayCutoutForGame by lazy { viewModel.isGameFullScreenInCutoutEnabled() }
@@ -292,19 +293,12 @@ class EmulatorActivity : AppCompatActivity() {
         configureDisplayCutoutMode()
         setContentView(binding.root)
         setupFullscreen()
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val insets = if (useDisplayCutoutForGame) {
                 CoreInsets.NONE
             } else {
                 windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             }
-            view.setPadding(
-                insets.left,
-                insets.top,
-                insets.right,
-                insets.bottom,
-            )
-            binding.listRewind.setPadding(insets.left, 0, insets.right, insets.bottom)
             binding.textFps.updateLayoutParams<ConstraintLayout.LayoutParams> {
                 setMargins(insets.left, insets.top, insets.right, insets.bottom)
             }
@@ -331,6 +325,7 @@ class EmulatorActivity : AppCompatActivity() {
             }
         })
         emulatorRumbleManager = EmulatorRumbleManager(this, lifecycleScope, connectedControllerManager)
+        emulatorMotionManager = EmulatorMotionManager(this, lifecycleScope, connectedControllerManager)
         frameRenderCoordinator = FrameRenderCoordinator()
         choreographerFrameRenderer = ChoreographerFrameRendererFactory.createFrameRenderer(frameRenderCoordinator)
         melonTouchHandler = MelonTouchHandler()
@@ -341,15 +336,6 @@ class EmulatorActivity : AppCompatActivity() {
 
         binding.textFps.visibility = View.INVISIBLE
         binding.viewLayoutControls.setLayoutComponentViewBuilderFactory(RuntimeLayoutComponentViewBuilderFactory())
-        binding.layoutRewind.setOnClickListener {
-            closeRewindWindow()
-        }
-        binding.listRewind.apply {
-            val listLayoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, true)
-            layoutManager = listLayoutManager
-            addItemDecoration(EdgeSpacingDecorator())
-            adapter = rewindSaveStateAdapter
-        }
         binding.viewLayoutControls.apply {
             setFrontendInputHandler(frontendInputHandler)
             setSystemInputHandler(melonTouchHandler)
@@ -372,7 +358,7 @@ class EmulatorActivity : AppCompatActivity() {
         updateOrientation(resources.configuration)
         disableScreenTimeOut()
 
-        binding.layoutAchievement.setContent {
+        binding.layoutCompose.setContent {
             MelonTheme {
                 val achievementsViewModel = viewModels<EmulatorRetroAchievementsViewModel>().value
 
@@ -383,6 +369,15 @@ class EmulatorActivity : AppCompatActivity() {
                 }
 
                 AchievementUpdatesUi(viewModel)
+
+                RewindWindowUi(
+                    state = rewindWindowState.value,
+                    onRewindSaveStateSelected = { state ->
+                        viewModel.rewindToState(state)
+                        closeRewindWindow()
+                    },
+                    onDismiss = ::closeRewindWindow,
+                )
 
                 if (showAchievementList.value) {
                     AchievementListDialog(
@@ -457,6 +452,9 @@ class EmulatorActivity : AppCompatActivity() {
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.runtimeRendererConfiguration.collectLatest {
+                    if (it != null) {
+                        frameRenderCoordinator.setRenderStrategy(it.renderStrategy)
+                    }
                     mainScreenRenderer.updateRendererConfiguration(it)
                     presentation?.updateRendererConfiguration(it)
                 }
@@ -516,7 +514,7 @@ class EmulatorActivity : AppCompatActivity() {
                             settingsLauncher.launch(settingsIntent)
                         }
                         is EmulatorUiEvent.ShowPauseMenu -> showPauseMenu(it.pauseMenu)
-                        is EmulatorUiEvent.ShowRewindWindow -> showRewindWindow(it.rewindWindow)
+                        is EmulatorUiEvent.ShowRewindWindow -> showRewindWindow(it.rewindWindow, it.windowPosition)
                         is EmulatorUiEvent.ShowRomSaveStates -> {
                             showSaveStateSlotsDialog(it.saveStates) { slot ->
                                 if (it.reason == EmulatorUiEvent.ShowRomSaveStates.Reason.SAVING) {
@@ -559,10 +557,12 @@ class EmulatorActivity : AppCompatActivity() {
                         }
                         is EmulatorState.ValidatingFirmware -> {
                             showLoadingState()
+                            emulatorMotionManager.stop()
                             emulatorLaunchValidatorDelegate.validateFirmware(it.consoleType)
                         }
                         is EmulatorState.ValidatingRom -> {
                             showLoadingState()
+                            emulatorMotionManager.stop()
                             emulatorLaunchValidatorDelegate.validateRom(it.rom)
                         }
                         EmulatorState.LoadingFirmware,
@@ -574,6 +574,9 @@ class EmulatorActivity : AppCompatActivity() {
                             binding.textLoading.isGone = true
                             binding.viewLayoutControls.isVisible = true
                             backPressedCallback.isEnabled = true
+                            if (it is EmulatorState.RunningRom) {
+                                startMotionManagerIfNeeded(it.rom)
+                            }
                         }
                         is EmulatorState.RomLoadError -> {
                             binding.viewLayoutControls.isInvisible = true
@@ -693,7 +696,13 @@ class EmulatorActivity : AppCompatActivity() {
         if (launchArgs == null)
             return
 
-        if (viewModel.emulatorState.value.isRunning()) {
+        val currentState = viewModel.emulatorState.value
+        if (currentState.isRunning()) {
+            // If the same ROM/firmware is already running, ignore the intent
+            if (launchArgs.matchesRunningState(currentState)) {
+                return
+            }
+
             viewModel.pauseEmulator(false)
 
             activeOverlays.addActiveOverlay(EmulatorOverlay.SWITCH_NEW_ROM_DIALOG)
@@ -720,6 +729,7 @@ class EmulatorActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         choreographerFrameRenderer.startRendering()
+        emulatorMotionManager.resume()
 
         if (!activeOverlays.hasActiveOverlays()) {
             disableScreenTimeOut()
@@ -756,6 +766,13 @@ class EmulatorActivity : AppCompatActivity() {
 
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = mode
+        }
+    }
+
+    private fun startMotionManagerIfNeeded(rom: Rom) {
+        val gbaSlotConfig = rom.config.gbaSlotConfig
+        if (gbaSlotConfig is RomGbaSlotConfig.MotionPakHomebrew || gbaSlotConfig is RomGbaSlotConfig.MotionPakRetail) {
+            emulatorMotionManager.start()
         }
     }
 
@@ -864,11 +881,7 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     private fun handleBackPressed() {
-        if (isRewindWindowOpen()) {
-            closeRewindWindow()
-        } else {
-            viewModel.pauseEmulator(true)
-        }
+        viewModel.pauseEmulator(true)
     }
 
     private fun showPauseMenu(pauseMenu: PauseMenu) {
@@ -912,10 +925,6 @@ class EmulatorActivity : AppCompatActivity() {
             return true
 
         return super.dispatchGenericMotionEvent(event)
-    }
-
-    private fun isRewindWindowOpen(): Boolean {
-        return binding.root.currentState == R.id.rewind_visible
     }
 
     private fun showSaveStateSlotsDialog(slots: List<SaveStateSlot>, onSlotPicked: (SaveStateSlot) -> Unit) {
@@ -1005,15 +1014,14 @@ class EmulatorActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showRewindWindow(rewindWindow: RewindWindow) {
+    private fun showRewindWindow(rewindWindow: RewindWindow, windowPosition: RewindWindowPosition) {
         activeOverlays.addActiveOverlay(EmulatorOverlay.REWIND_WINDOW)
-        binding.root.transitionToState(R.id.rewind_visible)
-        rewindSaveStateAdapter.setRewindWindow(rewindWindow)
+        rewindWindowState.value = RewindWindowState.Visible(rewindWindow, windowPosition)
     }
 
     private fun closeRewindWindow() {
         activeOverlays.removeActiveOverlay(EmulatorOverlay.REWIND_WINDOW)
-        binding.root.transitionToState(R.id.rewind_hidden)
+        rewindWindowState.value = RewindWindowState.Hidden
         viewModel.resumeEmulator()
     }
 
@@ -1036,6 +1044,7 @@ class EmulatorActivity : AppCompatActivity() {
         super.onPause()
         enableScreenTimeOut()
         choreographerFrameRenderer.stopRendering()
+        emulatorMotionManager.pause()
         viewModel.pauseEmulator(false)
     }
 
@@ -1059,6 +1068,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        emulatorMotionManager.stop()
         frameRenderCoordinator.stop()
         presentation?.dismiss()
     }

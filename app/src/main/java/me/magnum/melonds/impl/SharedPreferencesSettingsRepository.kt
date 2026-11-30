@@ -39,6 +39,7 @@ import me.magnum.melonds.domain.model.MacAddress
 import me.magnum.melonds.domain.model.MicSource
 import me.magnum.melonds.domain.model.RendererConfiguration
 import me.magnum.melonds.domain.model.RomListDisplayMode
+import me.magnum.melonds.domain.model.rewind.RewindWindowPosition
 import me.magnum.melonds.domain.model.RomIconFiltering
 import me.magnum.melonds.domain.model.SaveStateLocation
 import me.magnum.melonds.domain.model.SizeUnit
@@ -49,6 +50,7 @@ import me.magnum.melonds.domain.model.VideoRenderer
 import me.magnum.melonds.domain.model.camera.DSiCameraSourceType
 import me.magnum.melonds.domain.model.input.SoftInputBehaviour
 import me.magnum.melonds.domain.model.layout.LayoutConfiguration
+import me.magnum.melonds.domain.model.render.RenderStrategy
 import me.magnum.melonds.domain.model.rom.Rom
 import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.impl.dtos.input.ControllerConfigurationDto
@@ -100,9 +102,10 @@ class SharedPreferencesSettingsRepository(
             getVideoRenderer(),
             getVideoFiltering(),
             isThreadedRenderingEnabled(),
+            getRenderStrategy(),
             getVideoInternalResolutionScaling(),
-        ) { renderer, filtering, threadedRenderingEnabled, resolutionScaling ->
-            RendererConfiguration(renderer, filtering, threadedRenderingEnabled, resolutionScaling)
+        ) { renderer, filtering, threadedRenderingEnabled, renderStrategy, resolutionScaling ->
+            RendererConfiguration(renderer, filtering, threadedRenderingEnabled, renderStrategy, resolutionScaling)
         }.conflate().shareIn(preferencesCoroutineScope, SharingStarted.Lazily, replay = 1)
     }
 
@@ -179,6 +182,7 @@ class SharedPreferencesSettingsRepository(
             rewindPeriodSeconds = getRewindPeriod(),
             rewindWindowSeconds = getRewindWindow(),
             useJit = isJitEnabled(),
+            syncRtcOnResume = preferences.getBoolean("sync_rtc_on_resume", false),
             consoleType = consoleType,
             soundEnabled = isSoundEnabled(),
             audioInterpolation = getAudioInterpolation(),
@@ -203,6 +207,11 @@ class SharedPreferencesSettingsRepository(
 
     override fun isRewindEnabled(): Boolean {
         return preferences.getBoolean("enable_rewind", false)
+    }
+
+    override fun getRewindWindowPosition(): RewindWindowPosition {
+        val positionPreference = preferences.getString("rewind_window_position", "bottom")!!
+        return RewindWindowPosition.valueOf(positionPreference.uppercase())
     }
 
     override fun isSustainedPerformanceModeEnabled(): Boolean {
@@ -350,6 +359,16 @@ class SharedPreferencesSettingsRepository(
     override fun isThreadedRenderingEnabled(): Flow<Boolean> {
         return getOrCreatePreferenceSharedFlow("enable_threaded_rendering") {
             preferences.getBoolean("enable_threaded_rendering", true)
+        }
+    }
+
+    override fun getRenderStrategy(): Flow<RenderStrategy> {
+        return getOrCreatePreferenceSharedFlow("front_rendering") {
+            if (preferences.getBoolean("front_rendering", false)) {
+                RenderStrategy.FRONT_BUFFER_RENDERING
+            } else {
+                RenderStrategy.BACK_BUFFER_RENDERING
+            }
         }
     }
 

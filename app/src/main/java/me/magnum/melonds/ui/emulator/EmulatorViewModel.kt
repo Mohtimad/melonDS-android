@@ -1,6 +1,7 @@
 package me.magnum.melonds.ui.emulator
 
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.magnum.melonds.MelonEmulator
 import me.magnum.melonds.common.romprocessors.RomFileProcessorFactory
 import me.magnum.melonds.common.runtime.ScreenshotFrameBufferProvider
@@ -338,8 +340,8 @@ class EmulatorViewModel @Inject constructor(
     fun onCheatsChanged() {
         val rom = (_emulatorState.value as? EmulatorState.RunningRom)?.rom ?: return
 
-        getRomInfo(rom)?.let {
-            sessionCoroutineScope.launch {
+        sessionCoroutineScope.launch {
+            getRomInfo(rom)?.let {
                 val cheats = getRomEnabledCheats(it)
                 emulatorManager.updateCheats(cheats)
             }
@@ -438,13 +440,15 @@ class EmulatorViewModel @Inject constructor(
                     RomPauseMenuOption.REWIND -> {
                         sessionCoroutineScope.launch {
                             val rewindWindow = emulatorManager.getRewindWindow()
-                            _uiEvent.emit(EmulatorUiEvent.ShowRewindWindow(rewindWindow))
+                            _uiEvent.emit(EmulatorUiEvent.ShowRewindWindow(rewindWindow, settingsRepository.getRewindWindowPosition()))
                         }
                     }
                     RomPauseMenuOption.CHEATS -> {
                         (_emulatorState.value as? EmulatorState.RunningRom)?.let {
-                            getRomInfo(it.rom)?.let { romInfo ->
-                                _uiEvent.tryEmit(EmulatorUiEvent.OpenScreen.CheatsScreen(romInfo))
+                            sessionCoroutineScope.launch {
+                                getRomInfo(it.rom)?.let { romInfo ->
+                                    _uiEvent.tryEmit(EmulatorUiEvent.OpenScreen.CheatsScreen(romInfo))
+                                }
                             }
                         }
                     }
@@ -480,7 +484,7 @@ class EmulatorViewModel @Inject constructor(
         sessionCoroutineScope.launch {
             emulatorManager.pauseEmulator()
             val rewindWindow = emulatorManager.getRewindWindow()
-            _uiEvent.emit(EmulatorUiEvent.ShowRewindWindow(rewindWindow))
+            _uiEvent.emit(EmulatorUiEvent.ShowRewindWindow(rewindWindow, settingsRepository.getRewindWindowPosition()))
         }
     }
 
@@ -732,7 +736,7 @@ class EmulatorViewModel @Inject constructor(
     private fun startObservingRendererConfiguration() {
         sessionCoroutineScope.launch {
             settingsRepository.observeRenderConfiguration().collectLatest {
-                _runtimeRendererConfiguration.value = RuntimeRendererConfiguration(it.videoFiltering, it.resolutionScaling)
+                _runtimeRendererConfiguration.value = RuntimeRendererConfiguration(it.videoFiltering, it.resolutionScaling, it.renderStrategy)
             }
         }
     }
@@ -766,9 +770,9 @@ class EmulatorViewModel @Inject constructor(
             }
     }
 
-    private fun getRomInfo(rom: Rom): RomInfo? {
+    private suspend fun getRomInfo(rom: Rom): RomInfo? = withContext(Dispatchers.IO) {
         val fileRomProcessor = romFileProcessorFactory.getFileRomProcessorForDocument(rom.uri)
-        return fileRomProcessor?.getRomInfo(rom)
+        fileRomProcessor?.getRomInfo(rom)
     }
 
     private fun getRomSaveStateSlots(rom: Rom): List<SaveStateSlot> {

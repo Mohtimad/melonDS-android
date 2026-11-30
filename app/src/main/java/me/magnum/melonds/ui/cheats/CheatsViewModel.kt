@@ -4,17 +4,21 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -87,7 +91,17 @@ class CheatsViewModel @Inject constructor(
                 } else {
                     emit(CheatsScreenUiState.Loading())
                     cheatsRepository.getAllGameCheats(it)
-                        .map { CheatsScreenUiState.Ready(it) }
+                        // Reflect pending toggles in folder and cheat search results before they are committed.
+                        .combine(modifiedCheatSet) { folders, modifiedCheats ->
+                            val updatedFolders = folders.map { folder ->
+                                folder.copy(
+                                    cheats = folder.cheats.map { cheat ->
+                                        modifiedCheats.firstOrNull { it.id == cheat.id } ?: cheat
+                                    }
+                                )
+                            }
+                            CheatsScreenUiState.Ready(updatedFolders)
+                        }
                         .collect(this)
                 }
             }
@@ -172,6 +186,9 @@ class CheatsViewModel @Inject constructor(
 
     private val _cheatChangesCommittedEvent = Channel<Boolean>(Channel.CONFLATED)
     val cheatChangesCommittedEvent = _cheatChangesCommittedEvent.receiveAsFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery = _searchQuery.asStateFlow()
 
     fun setSelectedGame(game: Game) {
         savedStateHandle[KEY_SELECTED_GAME] = GameParcelable.fromGame(game)
@@ -266,10 +283,13 @@ class CheatsViewModel @Inject constructor(
 
     fun deleteCheat(cheat: Cheat) {
         val selectedFolder = savedStateHandle.get<CheatFolderParcelable>(KEY_SELECTED_FOLDER) ?: return
+        deleteCheat(cheat, selectedFolder.toCheatFolder())
+    }
 
+    fun deleteCheat(cheat: Cheat, folder: CheatFolder) {
         viewModelScope.launch {
             cheatsRepository.deleteCheat(cheat)
-            deletedCheats.add(DeletedCheat(cheat, selectedFolder.toCheatFolder()))
+            deletedCheats.add(DeletedCheat(cheat, folder))
         }
     }
 
@@ -282,6 +302,43 @@ class CheatsViewModel @Inject constructor(
 
     fun openEnabledCheats() {
         _openEnabledCheatsEvent.trySend(Unit)
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearSearchQuery() {
+        _searchQuery.value = ""
+    }
+
+    fun getFilteredCheatsFlow(searchOnlyInCurrentFolder: Boolean): Flow<List<Pair<CheatFolder, Cheat>>> {
+        val foldersFlow = folders.map {
+            when (it) {
+                is CheatsScreenUiState.Loading -> emptyList()
+                is CheatsScreenUiState.Ready -> it.data
+            }
+        }
+
+        return combine(foldersFlow, _searchQuery, selectedCheatFolder) { folders, query, selectedCheatFolder ->
+            folders.let { it ->
+                if (searchOnlyInCurrentFolder) {
+                    val currentFolderId = selectedCheatFolder?.id
+                    val selectedFolder = it.firstOrNull { it.id == currentFolderId }
+                    listOfNotNull(selectedFolder)
+                } else {
+                    it
+                }
+            }.flatMap { folder ->
+                folder.cheats.map { folder to it }
+            }.filter {
+                if (searchOnlyInCurrentFolder) {
+                    it.second.name.contains(query, ignoreCase = true)
+                } else {
+                    it.first.name.contains(query, ignoreCase = true) || it.second.name.contains(query, ignoreCase = true)
+                }
+            }
+        }.flowOn(Dispatchers.Default)
     }
 
     fun commitCheatChanges() {
