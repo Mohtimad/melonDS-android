@@ -8,15 +8,14 @@
 class OboeCallback : public oboe::AudioStreamCallback {
 private:
     int _volume;
-    void (*onErrorCallback)(void);
+    void (*onDisconnected)(oboe::AudioStream*);
     std::ostream* _recordingStream;
     float audioSampleFrac;
+    const std::weak_ptr<MelonDSAndroid::MelonInstance> activeInstance;
 
 public:
-    std::weak_ptr<MelonDSAndroid::MelonInstance> activeInstance;
-
-    OboeCallback(int volume, void (*onErrorCallback)(void)) : OboeCallback(volume, onErrorCallback, nullptr) { };
-    OboeCallback(int volume, void (*onErrorCallback)(void), std::ostream* recordingStream);
+    OboeCallback(int volume, std::weak_ptr<MelonDSAndroid::MelonInstance> instance,
+                 void (*onDisconnected)(oboe::AudioStream*), std::ostream* recordingStream = nullptr);
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream *stream, void *audioData, int32_t numFrames) override;
     void onErrorAfterClose(oboe::AudioStream* stream, oboe::Result result) override;
     

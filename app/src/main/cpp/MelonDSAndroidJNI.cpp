@@ -310,13 +310,12 @@ Java_me_magnum_melonds_MelonEmulator_pauseEmulation(JNIEnv* env, jobject thiz)
 
     if (!stop) {
         paused = true;
+        MelonDSAndroid::pause();
     }
 
     if (started) {
         pthread_mutex_unlock(&emuThreadMutex);
     }
-
-    MelonDSAndroid::pause();
 }
 
 JNIEXPORT void JNICALL

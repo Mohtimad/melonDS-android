@@ -2,20 +2,23 @@
 #include "MicInputOboeCallback.h"
 #include "mic_blow.h"
 #include "OboeCallback.h"
+#include <mutex>
 #include <oboe/Oboe.h>
 
 #define MIC_BUFFER_SIZE 2048
 
-std::weak_ptr<MelonDSAndroid::MelonInstance> activeInstance;
-
-std::shared_ptr<oboe::AudioStream> audioStream;
-std::shared_ptr<OboeCallback> outputCallback;
-std::shared_ptr<oboe::StabilizedCallback> stabilizedOutputCallback;
+namespace {
+    // Oboe reports disconnects on a separate thread.
+    std::mutex audioOutputMutex;
+    std::weak_ptr<MelonDSAndroid::MelonInstance> activeInstance;
+    std::shared_ptr<oboe::AudioStream> audioStream;
+    MelonDSAndroid::AudioSettings currentAudioSettings;
+    bool isAudioRunning = false;
+}
 
 std::shared_ptr<oboe::AudioStream> micInputStream;
 std::shared_ptr<MicInputOboeCallback> micInputCallback;
 
-MelonDSAndroid::AudioSettings currentAudioSettings;
 std::mutex micBufferMutex;
 int actualMicSource = 0;
 bool isMicInputEnabled = true;
@@ -26,12 +29,17 @@ namespace MelonDSAndroid
 {
     // AUDIO OUTPUT
 
-    void resetAudioOutputStream();
+    static void onAudioOutputDisconnected(oboe::AudioStream* disconnectedStream);
+    static void closeAudioOutputStream();
 
-    void setupAudioOutputStream(int audioLatency, int volume)
+    // Output stream helpers run with audioOutputMutex held.
+    static void startAudioOutputStream()
     {
+        if (!isAudioRunning || audioStream || !currentAudioSettings.soundEnabled || currentAudioSettings.volume <= 0)
+            return;
+
         oboe::PerformanceMode performanceMode;
-        switch (audioLatency) {
+        switch (currentAudioSettings.audioLatency) {
             case 0:
                 performanceMode = oboe::PerformanceMode::LowLatency;
                 break;
@@ -45,10 +53,8 @@ namespace MelonDSAndroid
                 performanceMode = oboe::PerformanceMode::None;
         }
 
-        outputCallback = std::make_shared<OboeCallback>(volume, resetAudioOutputStream);
-        stabilizedOutputCallback = std::make_shared<oboe::StabilizedCallback>(outputCallback.get());
-
-        outputCallback->activeInstance = activeInstance;
+        auto outputCallback = std::make_shared<OboeCallback>(
+            currentAudioSettings.volume, activeInstance, onAudioOutputDisconnected);
 
         oboe::AudioStreamBuilder streamBuilder;
         streamBuilder.setChannelCount(2);
@@ -59,40 +65,39 @@ namespace MelonDSAndroid
         streamBuilder.setPerformanceMode(performanceMode);
         streamBuilder.setSharingMode(oboe::SharingMode::Shared);
         streamBuilder.setUsage(oboe::Usage::Game);
-        streamBuilder.setDataCallback(stabilizedOutputCallback);
-        streamBuilder.setErrorCallback(stabilizedOutputCallback);
+        // Oboe retains the target of StabilizedCallback as its error callback.
+        streamBuilder.setDataCallback(std::make_shared<oboe::StabilizedCallback>(outputCallback.get()));
+        streamBuilder.setErrorCallback(outputCallback);
 
-        oboe::Result result = streamBuilder.openStream(audioStream);
+        const auto openResult = streamBuilder.openStream(audioStream);
+        if (openResult != oboe::Result::OK) {
+            Log(Error, "Failed to open audio output: %s", oboe::convertToText(openResult));
+            return;
+        }
         audioStream->setPerformanceHintEnabled(true);
         audioStream->setBufferSizeInFrames(std::min(audioStream->getBufferCapacityInFrames(), 2048));
-        if (result != oboe::Result::OK) {
-            Log(Error, "Failed to init audio stream");
-            outputCallback = nullptr;
-            stabilizedOutputCallback = nullptr;
+        const auto startResult = audioStream->requestStart();
+        if (startResult != oboe::Result::OK) {
+            Log(Error, "Failed to start audio output: %s", oboe::convertToText(startResult));
+            closeAudioOutputStream();
         }
     }
 
-    void cleanupAudioOutputStream()
+    static void closeAudioOutputStream()
     {
-        if (audioStream) {
-            if (audioStream->getState() < oboe::StreamState::Closing) {
-                audioStream->requestStop();
-                audioStream->close();
-            }
-
-            audioStream = nullptr;
-            outputCallback = nullptr;
-            stabilizedOutputCallback = nullptr;
-        }
+        auto stream = std::move(audioStream);
+        if (stream && stream->getState() < oboe::StreamState::Closing)
+            stream->close();
     }
 
-    void resetAudioOutputStream()
+    static void onAudioOutputDisconnected(oboe::AudioStream* disconnectedStream)
     {
-        cleanupAudioOutputStream();
-        setupAudioOutputStream(currentAudioSettings.audioLatency, currentAudioSettings.volume);
-        if (audioStream) {
-            audioStream->requestStart();
-        }
+        std::lock_guard<std::mutex> lock(audioOutputMutex);
+        if (audioStream.get() != disconnectedStream)
+            return;
+
+        audioStream.reset();
+        startAudioOutputStream();
     }
 
     // MICROPHONE
@@ -238,14 +243,16 @@ namespace MelonDSAndroid
 
     // GENERAL
 
-    void setupAudio(AudioSettings audioSettings)
+    void setupAudio(AudioSettings audioSettings, const std::shared_ptr<MelonInstance>& instance)
     {
+        std::lock_guard<std::mutex> lock(audioOutputMutex);
+        isAudioRunning = false;
+        closeAudioOutputStream();
+        cleanupMicInputStream();
+        activeInstance = instance;
         isMicOn = false;
         actualMicSource = audioSettings.micSource;
         currentAudioSettings = audioSettings;
-
-        if (audioSettings.soundEnabled)
-            setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume);
 
         if (audioSettings.micSource == 2)
             setupMicInputStream();
@@ -253,17 +260,14 @@ namespace MelonDSAndroid
 
     void updateAudioSettings(AudioSettings audioSettings)
     {
-        if (audioSettings.soundEnabled && currentAudioSettings.volume > 0) {
-            if (!audioStream) {
-                setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume);
-            } else if (currentAudioSettings.audioLatency != audioSettings.audioLatency || currentAudioSettings.volume != audioSettings.volume) {
-                // Recreate audio stream with new settings
-                cleanupAudioOutputStream();
-                setupAudioOutputStream(audioSettings.audioLatency, audioSettings.volume);
-            }
-        } else if (audioStream) {
-            cleanupAudioOutputStream();
+        std::lock_guard<std::mutex> lock(audioOutputMutex);
+        if (!audioSettings.soundEnabled ||
+            currentAudioSettings.audioLatency != audioSettings.audioLatency ||
+            currentAudioSettings.volume != audioSettings.volume) {
+            closeAudioOutputStream();
         }
+        currentAudioSettings = audioSettings;
+        startAudioOutputStream();
 
         int oldMicSource = actualMicSource;
         actualMicSource = audioSettings.micSource;
@@ -275,35 +279,32 @@ namespace MelonDSAndroid
             // Now using device mic. Setup stream
             setupMicInputStream();
         }
-
-        currentAudioSettings = audioSettings;
-    }
-
-    void setAudioActiveInstance(std::shared_ptr<MelonInstance> instance)
-    {
-        activeInstance = instance;
-        if (outputCallback)
-            outputCallback->activeInstance = activeInstance;
     }
 
     void cleanupAudio()
     {
-        cleanupAudioOutputStream();
+        std::lock_guard<std::mutex> lock(audioOutputMutex);
+        isAudioRunning = false;
+        closeAudioOutputStream();
+        activeInstance.reset();
+        currentAudioSettings = {};
         cleanupMicInputStream();
     }
 
     void startAudio()
     {
-        if (audioStream)
-            audioStream->requestStart();
-
+        std::lock_guard<std::mutex> lock(audioOutputMutex);
+        isAudioRunning = true;
+        startAudioOutputStream();
         startMicStreamIfAllowed();
     }
 
     void pauseAudio()
     {
-        if (audioStream)
-            audioStream->requestPause();
+        std::lock_guard<std::mutex> lock(audioOutputMutex);
+        isAudioRunning = false;
+        // Reopen on resume so Oboe uses the current Android output route.
+        closeAudioOutputStream();
 
         if (micInputStream)
             micInputStream->requestStop();

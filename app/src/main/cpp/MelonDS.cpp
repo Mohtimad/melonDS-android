@@ -80,8 +80,7 @@ namespace MelonDSAndroid
             currentConfiguration->consoleType
         );
 
-        setupAudio(currentConfiguration->audioSettings);
-        setAudioActiveInstance(instance);
+        setupAudio(currentConfiguration->audioSettings, instance);
     }
 
     void setCodeList(std::list<Cheat> cheats)

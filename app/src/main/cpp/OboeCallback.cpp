@@ -7,8 +7,10 @@ using namespace melonDS;
 
 #define INTERNAL_FRAME_RATE 59.8260982880808f
 
-OboeCallback::OboeCallback(int volume, void (*onErrorCallback)(void), std::ostream* recordingStream) : _volume(volume), onErrorCallback(onErrorCallback), _recordingStream(recordingStream) {
-    audioSampleFrac = 0;
+OboeCallback::OboeCallback(int volume, std::weak_ptr<MelonDSAndroid::MelonInstance> instance,
+                           void (*onDisconnected)(oboe::AudioStream*), std::ostream* recordingStream)
+    : _volume(volume), onDisconnected(onDisconnected), _recordingStream(recordingStream),
+      audioSampleFrac(0), activeInstance(std::move(instance)) {
 }
 
 oboe::DataCallbackResult
@@ -60,8 +62,8 @@ OboeCallback::onAudioReady(oboe::AudioStream *stream, void *audioData, int32_t n
 
 void OboeCallback::onErrorAfterClose(oboe::AudioStream* stream, oboe::Result result)
 {
-    if (result == oboe::Result::ErrorDisconnected && onErrorCallback != nullptr) {
-        onErrorCallback();
+    if (result == oboe::Result::ErrorDisconnected && onDisconnected != nullptr) {
+        onDisconnected(stream);
     }
 }
 

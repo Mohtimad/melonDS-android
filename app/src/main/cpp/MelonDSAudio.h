@@ -13,9 +13,8 @@ namespace MelonDSAndroid
     extern void disableMic();
     extern int readMic(melonDS::s16* data, int maxlength);
 
-    extern void setupAudio(AudioSettings audioSettings);
+    extern void setupAudio(AudioSettings audioSettings, const std::shared_ptr<MelonInstance>& instance);
     extern void updateAudioSettings(AudioSettings audioSettings);
-    extern void setAudioActiveInstance(std::shared_ptr<MelonInstance> instance);
     extern void cleanupAudio();
     extern void startAudio();
     extern void pauseAudio();
